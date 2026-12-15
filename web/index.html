@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-AI Workflow Agent · 多 AI 协作工作流</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; line-height: 1.6; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.9rem; margin-bottom: .2em; }
+  .tagline { opacity: .75; margin-top: 0; }
+  .badge { display: inline-flex; gap: 14px; flex-wrap: wrap; border: 1px solid #8886; border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, monospace; font-size: .9rem; }
+  .badge b { font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .card { border: 1px solid #8886; border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 .4em; font-size: 1rem; }
+  .card p { margin: 0; font-size: .92rem; opacity: .85; }
+  section { margin-top: 34px; }
+  code, .mono { font-family: ui-monospace, monospace; }
+  .placeholder-note { font-size: .85rem; opacity: .7; }
+  footer { margin-top: 48px; font-size: .85rem; opacity: .7; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Multi-AI Workflow Agent</h1>
+    <p class="tagline">多 AI 协作工作流 agent —— 把一个真实任务拆成子任务，逐步完成并以结构化卡片返回结果。</p>
+    <div class="badge" id="telemetry-badge" aria-label="实时遥测">
+      <span>model: <b id="tel-model">—</b></span>
+      <span>latencyMs: <b id="tel-latency">—</b></span>
+      <span>tokensPerSec: <b id="tel-tps">—</b></span>
+      <span id="tel-status">等待首次运行</span>
+    </div>
+    <p class="placeholder-note">遥测徽章读取 agent 运行时生成的 <code>telemetry.json</code>（最近一次 LLM 调用的 model / 延迟 / 吞吐）；尚无运行记录时显示「等待首次运行」，不展示任何虚构数据。</p>
+  </header>
+
+  <section>
+    <h2>它做什么</h2>
+    <p>你给出一个真实任务（例如备考研究、内容起草），agent 自动分解为四个子任务并依次执行：<b>要点检索 → 提纲搭建 → 内容起草 → 自检修订</b>。每个子任务调用大模型完成，结果以结构化卡片逐张返回；收到任务后先即时确认，全程目标 20 秒内完成。推理层接入 Nebius Token Factory（OpenAI 兼容接口）；未配置密钥时运行离线演示模式，输出会明确标注 demo，不冒充真实调用。</p>
+  </section>
+
+  <section>
+    <h2>目标用户</h2>
+    <p>学生与独立创作者：备考复习、课程研究、内容策划与起草等需要「先理清要点、再成文、还要自检」的日常任务。</p>
+  </section>
+
+  <section>
+    <h2>示例任务与结果卡片</h2>
+    <p class="mono">示例任务：「帮我准备跨境数据合规的考试复习提纲，并起草一段 200 字摘要。」</p>
+    <div class="cards">
+      <div class="card"><h3>卡片 1 · 要点检索</h3><p>列出核心概念、关键规则与高频考点，事实性内容标注待核实项。</p></div>
+      <div class="card"><h3>卡片 2 · 提纲搭建</h3><p>基于要点生成可直接执行的提纲结构与篇幅分配。</p></div>
+      <div class="card"><h3>卡片 3 · 内容起草</h3><p>按提纲起草正文，结论先行，出处明确。</p></div>
+      <div class="card"><h3>卡片 4 · 自检修订</h3><p>逐项自检结构、覆盖度与事实风险，给出问题清单。</p></div>
+    </div>
+    <p class="placeholder-note">以上为卡片结构示意；真实结果由 agent 在 ASI:One / Agentverse 中实时返回。</p>
+  </section>
+
+  <section>
+    <h2>试用入口</h2>
+    <ul>
+      <li>ASI:One 直达链接：<a id="asi-one-link" href="https://asi1.ai/ai/agent1qdk7kx8txh8vlztsf2dek0raanxl2yssnwx78qd7tra3dl7ashh0kysujlr">asi1.ai/ai/agent1qdk7…ujlr</a> <span class="placeholder-note">（地址链接已实测可打开；自定义 handle 设置后更新为短链接）</span></li>
+      <li>Agentverse 主页：<a id="agentverse-link" href="https://agentverse.ai/agents/details/agent1qdk7kx8txh8vlztsf2dek0raanxl2yssnwx78qd7tra3dl7ashh0kysujlr/profile">Agentverse agent 页面</a></li>
+    </ul>
+  </section>
+
+  <footer>
+    Merry Shipmas 黑客松参赛项目 · Fetch.ai「Hire your agent」赛道 · 本页为演示落地页，agent 注册与部署状态以仓库 README 为准。
+  </footer>
+</main>
+<script>
+  // Read the runtime telemetry snapshot produced by the agent
+  // (web/telemetry.json when TELEMETRY_JSON_PATH points here).
+  fetch('telemetry.json', { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw new Error('no telemetry yet'); return r.json(); })
+    .then(function (t) {
+      if (!t || t.model == null) throw new Error('empty telemetry');
+      document.getElementById('tel-model').textContent = t.model;
+      document.getElementById('tel-latency').textContent = t.latencyMs;
+      document.getElementById('tel-tps').textContent = t.tokensPerSec;
+      document.getElementById('tel-status').textContent =
+        '最近调用 · ' + (t.mode || '') + ' · 共 ' + (t.calls || 0) + ' 次';
+    })
+    .catch(function () {
+      document.getElementById('tel-status').textContent = '等待首次运行';
+    });
+</script>
+</body>
+</html>
