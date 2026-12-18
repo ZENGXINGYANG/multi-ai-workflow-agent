@@ -72,6 +72,7 @@ def run_task_pipeline(task_text: str, client: LLMClient | None = None) -> dict:
         "task": task_text,
         "topic": topic,
         "mode": overall_mode,
+        "provider": client.provider_name,
         "elapsedMs": elapsed_ms,
         "cards": cards,
         "telemetry": TELEMETRY.snapshot(),
@@ -81,9 +82,9 @@ def run_task_pipeline(task_text: str, client: LLMClient | None = None) -> dict:
 def format_result_text(result: dict) -> str:
     """Render the structured result as one chat message (card-style text)."""
     mode_note = (
-        "live（Nebius Token Factory 真实调用）"
+        f"live（{result.get('provider', 'LLM')} 真实调用）"
         if result["mode"] == "live"
-        else "demo（离线示例，未配置 Nebius key，结果不代表真实模型输出）"
+        else "demo（离线示例，未配置 LLM key，结果不代表真实模型输出）"
     )
     lines = [
         f"✅ 任务完成 · {result['topic']}",

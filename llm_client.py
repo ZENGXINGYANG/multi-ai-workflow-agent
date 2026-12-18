@@ -1,9 +1,11 @@
 """LLM client for the Multi-AI Workflow Agent.
 
-Primary backend: Nebius Token Factory (OpenAI-compatible API).
-- Base URL is fixed to https://api.tokenfactory.nebius.com/v1
-- The API key is read ONLY from the NEBIUS_API_KEY environment variable.
-- The model id is read ONLY from the NEBIUS_MODEL_ID environment variable.
+Backend: any OpenAI-compatible chat-completions API, configured by
+environment variables only (never hard-code secrets):
+- LLM_API_KEY / LLM_MODEL_ID / LLM_BASE_URL (primary). When LLM_BASE_URL
+  is omitted, the Gemini OpenAI-compatible endpoint is used.
+- NEBIUS_API_KEY / NEBIUS_MODEL_ID (legacy alternative): selects the
+  Nebius Token Factory endpoint https://api.tokenfactory.nebius.com/v1
 
 If either value is missing, the client runs in an explicit offline
 "demo mode": it returns pre-written structured example text that is
@@ -24,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 class TelemetryLog:
@@ -89,7 +92,7 @@ _DEMO_TEMPLATES = {
     "research": (
         "[要点检索 - 离线示例] 围绕「{topic}」先抓三类要点："
         "1) 核心概念与定义；2) 关键规则、公式与适用条件；3) 常见误区与高频考点。"
-        "(demo mode: 配置 NEBIUS_API_KEY 与 NEBIUS_MODEL_ID 后，这里会替换为真实模型生成的要点。)"
+        "(demo mode: 配置 LLM_API_KEY 与 LLM_MODEL_ID 后，这里会替换为真实模型生成的要点。)"
     ),
     "outline": (
         "[提纲搭建 - 离线示例] 建议结构："
@@ -117,18 +120,36 @@ class LLMClient:
     timeout_s: float = 15.0
 
     def __post_init__(self) -> None:
+        generic = bool(os.environ.get("LLM_API_KEY") or os.environ.get("LLM_MODEL_ID"))
         if self.api_key is None:
-            self.api_key = os.environ.get("NEBIUS_API_KEY") or None
+            self.api_key = (
+                os.environ.get("LLM_API_KEY") or os.environ.get("NEBIUS_API_KEY") or None
+            )
         if self.model is None:
-            self.model = os.environ.get("NEBIUS_MODEL_ID") or None
+            self.model = (
+                os.environ.get("LLM_MODEL_ID") or os.environ.get("NEBIUS_MODEL_ID") or None
+            )
+        env_base = os.environ.get("LLM_BASE_URL")
+        if env_base:
+            self.base_url = env_base.rstrip("/")
+        elif generic:
+            self.base_url = GEMINI_BASE_URL
 
     @property
     def demo_mode(self) -> bool:
         return not (self.api_key and self.model)
 
     @property
+    def provider_name(self) -> str:
+        if "generativelanguage.googleapis.com" in self.base_url:
+            return "Gemini"
+        if "nebius" in self.base_url:
+            return "Nebius Token Factory"
+        return "OpenAI-compatible endpoint"
+
+    @property
     def display_model(self) -> str:
-        return self.model if not self.demo_mode else "demo-mode (no Nebius key configured)"
+        return self.model if not self.demo_mode else "demo-mode (no LLM key configured)"
 
     # -- public API ---------------------------------------------------------
     def complete(

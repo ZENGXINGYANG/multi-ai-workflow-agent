@@ -4,10 +4,11 @@
 （如备考研究、内容起草），agent 自动分解为 **要点检索 → 提纲搭建 →
 内容起草 → 自检修订** 四个子任务，逐个调用大模型执行，并以结构化
 卡片返回结果。基于 Fetch.ai uAgents 与官方 Chat Protocol 构建，
-推理层接入 Nebius Token Factory。
+推理层经 OpenAI 兼容接口接入（当前配置为 Gemini，Nebius Token
+Factory 亦可经环境变量切换）。
 
 Built for the Merry Shipmas hackathon, Fetch.ai "Hire your agent"
-challenge, with the Nebius Token Factory power-up.
+challenge.
 
 ## 当前状态（如实说明）
 
@@ -17,19 +18,30 @@ challenge, with the Nebius Token Factory power-up.
   `ChatAcknowledgement`，再执行并回结构化结果卡片，全程目标 <20 秒
   （长步骤做摘要化/截断处理以守住时限）。
 - 真实可跑的任务分解与执行管线（四阶段，阶段间传递压缩后的上下文）。
-- Nebius Token Factory 集成（服务端调用
-  `https://api.tokenfactory.nebius.com/v1`，OpenAI 兼容）；模型 ID 与
-  API key 只从环境变量读取。无 key 时自动回退到明确标注的离线演示
-  模式（预置结构化示例，标注 demo mode，不冒充真实调用）。
+- OpenAI 兼容推理层集成（服务端调用配置的兼容端点，当前为 Gemini
+  `https://generativelanguage.googleapis.com/v1beta/openai`；Nebius
+  Token Factory 可经 `NEBIUS_*` 环境变量切换）；模型 ID 与 API key
+  只从环境变量读取。无 key 时自动回退到明确标注的离线演示模式
+  （预置结构化示例，标注 demo mode，不冒充真实调用）。
+- Agentverse 注册与 ASI:One 上线已完成（mailbox 模式，
+  handle @multi-ai-workflow），ASI:One 地址链接已实测可打开；
+  四阶段真调用已在本地管线实测通过（见下），ASI:One 聊天端
+  完整往返未作验证声明。
 - 遥测：每次调用记录 model / latencyMs / tokensPerSec，提供
   `get_telemetry()` 函数与 `telemetry.json` 文件输出，供落地页徽章读取。
-- 演示落地页 `web/`（含遥测徽章位与试用入口占位链接）。
+- 演示落地页 `web/` 已部署至 Vercel（含遥测徽章位与 ASI:One /
+  Agentverse 试用入口）。
+
+已完成（2026-12-19 更新）：
+
+- Gemini 真实调用已实测通过：四阶段管线全部返回真实模型响应
+  （模型 gemini-3.5-flash-lite；原配 gemini-2.5-flash 已被官方
+  下线，Nebius 需绑卡建计费账户，本项目未采用）。
+- Merry Shipmas 已最终提交（Ship v2，Fetch.ai 赛道，反馈门
+  2/2·2/2·1/1，收据号 MULTI-AI-WORKFLOW-AGENT-080336-R1）。
 
 尚未完成（不要当作已实现）：
 
-- Agentverse 注册与 ASI:One 上线（步骤见下文，需账号操作，未执行）。
-- 公开部署（agent 目前仅本地运行）。
-- Nebius 真实 key 路径的实测（开发环境无 key，仅代码就绪）。
 - Shelled AI：未真实接入。代码中只预留集成位，未做任何使用声明。
 
 ## 架构
@@ -44,7 +56,7 @@ ASI:One / Agentverse (Chat Protocol)
  task_engine.py  要点检索 → 提纲 → 起草 → 自检（上下文压缩传递）
         │
         ▼
- llm_client.py   Nebius Token Factory (live) 或离线 demo 回退
+ llm_client.py   OpenAI 兼容端点 (live，当前 Gemini) 或离线 demo 回退
         │
         └──▶ TelemetryLog ──▶ telemetry.json ──▶ web/ 徽章
 ```
@@ -67,7 +79,8 @@ AGENT_SEED='your-seed-phrase' python agent.py   # 终端 A：启动 agent
 ```
 
 环境变量一览见 `.env.example`：`AGENT_SEED`（必填）、
-`NEBIUS_API_KEY` + `NEBIUS_MODEL_ID`（填了才启用真实调用）、
+`LLM_API_KEY` + `LLM_MODEL_ID`（填了才启用真实调用，当前
+`gemini-3.5-flash-lite`；`NEBIUS_*` 为遗留备选）、
 `TELEMETRY_JSON_PATH`（遥测文件路径，指向 `web/telemetry.json`
 可让落地页徽章显示真实遥测）。
 
@@ -104,7 +117,7 @@ AGENT_SEED='your-seed-phrase' python agent.py   # 终端 A：启动 agent
 | --- | --- |
 | `agent.py` | uAgents agent 本体，Chat Protocol 处理（确认 + 结果两段式） |
 | `task_engine.py` | 任务分解与四阶段执行管线、结果卡片格式化 |
-| `llm_client.py` | Nebius 客户端、离线 demo 回退、遥测记录 |
+| `llm_client.py` | OpenAI 兼容 LLM 客户端、离线 demo 回退、遥测记录 |
 | `web/index.html` | 演示落地页（遥测徽章、试用入口占位） |
 | `.env.example` | 环境变量模板（不含任何真实值） |
 | `requirements.txt` | Python 依赖 |

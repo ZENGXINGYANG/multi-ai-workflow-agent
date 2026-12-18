@@ -3,9 +3,9 @@
 Behaviour on each incoming ChatMessage:
   1. A ChatAcknowledgement is sent back IMMEDIATELY (before any work).
   2. The task text is decomposed and executed by task_engine
-     (research -> outline -> draft -> review), backed by Nebius Token
-     Factory when configured, otherwise by an explicitly labelled
-     offline demo mode.
+     (research -> outline -> draft -> review), backed by an
+     OpenAI-compatible LLM API (Gemini by default) when configured,
+     otherwise by an explicitly labelled offline demo mode.
   3. A structured, card-style ChatMessage with the result is sent.
 
 Configuration (environment variables only -- never hard-code secrets):
@@ -13,8 +13,10 @@ Configuration (environment variables only -- never hard-code secrets):
                    address is derived from it. Keep it private.
   AGENT_NAME       Optional. Default "multi-ai-workflow-agent".
   AGENT_PORT       Optional. Default 8000.
-  NEBIUS_API_KEY   Optional. Enables live Nebius Token Factory calls.
-  NEBIUS_MODEL_ID  Required for live mode. Model id on Token Factory.
+  LLM_API_KEY      Optional. Enables live LLM calls (OpenAI-compatible).
+  LLM_MODEL_ID     Required for live mode. Model id at the provider.
+  LLM_BASE_URL     Optional. Defaults to the Gemini endpoint.
+  NEBIUS_API_KEY / NEBIUS_MODEL_ID  Legacy alternative (Nebius backend).
   TELEMETRY_JSON_PATH  Optional. Where to write telemetry.json after
                    each task (default ./telemetry.json). Point it at
                    web/telemetry.json when serving the landing page.
@@ -149,7 +151,7 @@ async def on_startup(ctx: Context) -> None:
     ctx.logger.info(f"{AGENT_NAME} address: {agent.address}")
     ctx.logger.info(
         "LLM mode: "
-        + ("demo (offline examples)" if llm_client.demo_mode else f"live via Nebius model {llm_client.model}")
+        + ("demo (offline examples)" if llm_client.demo_mode else f"live via {llm_client.provider_name} model {llm_client.model}")
     )
 
 
