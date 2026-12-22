@@ -152,7 +152,7 @@ class TransportTests(unittest.TestCase):
         self.client = LLMClient("synthetic-only", "unchanged", "https://fixture.invalid", allow_live=True)
 
     def test_default_local_even_with_environment(self):
-        os.environ.update(LLM_API_KEY="synthetic-only")
+        os.environ.update(LLM_API_KEY="dummy",LLM_MODEL_ID="sample",WORKFLOW_ALLOW_LIVE="1")
         r = run_task_pipeline("整理卡片")
         self.assertEqual(r["mode"], "demo")
         self.assertEqual(r["provider"], "offline")
