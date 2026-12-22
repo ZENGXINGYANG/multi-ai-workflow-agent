@@ -4,7 +4,7 @@ Behaviour on each incoming ChatMessage:
   1. A ChatAcknowledgement is sent back IMMEDIATELY (before any work).
   2. The task text is decomposed and executed by task_engine
      (research -> outline -> draft -> review), backed by an
-     OpenAI-compatible LLM API (Gemini by default) when configured,
+     OpenAI-compatible LLM API (Gemini by default) only with explicit opt-in,
      otherwise by an explicitly labelled offline demo mode.
   3. A structured, card-style ChatMessage with the result is sent.
 
@@ -13,7 +13,8 @@ Configuration (environment variables only -- never hard-code secrets):
                    address is derived from it. Keep it private.
   AGENT_NAME       Optional. Default "multi-ai-workflow-agent".
   AGENT_PORT       Optional. Default 8000.
-  LLM_API_KEY      Optional. Enables live LLM calls (OpenAI-compatible).
+  WORKFLOW_ALLOW_LIVE  Must be exactly 1 to enable live calls.
+  LLM_API_KEY      Optional. For live LLM calls (OpenAI-compatible).
   LLM_MODEL_ID     Required for live mode. Model id at the provider.
   LLM_BASE_URL     Optional. Defaults to the Gemini endpoint.
   NEBIUS_API_KEY / NEBIUS_MODEL_ID  Legacy alternative (Nebius backend).
@@ -73,12 +74,12 @@ else:
     )
 
 chat_proto = Protocol(spec=chat_protocol_spec)
-llm_client = LLMClient()
+llm_client = LLMClient(allow_live=os.environ.get("WORKFLOW_ALLOW_LIVE") == "1")
 
 
 def _extract_text(msg: ChatMessage) -> str:
     parts = [c.text for c in msg.content if isinstance(c, TextContent)]
-    return "\n".join(p.strip() for p in parts if p.strip()).strip()
+    return "\n".join(parts)
 
 
 @chat_proto.on_message(ChatMessage)
@@ -93,7 +94,8 @@ async def handle_chat_message(ctx: Context, sender: str, msg: ChatMessage) -> No
     )
 
     task_text = _extract_text(msg)
-    if not task_text:
+    has_attachment = any(not isinstance(c, TextContent) for c in msg.content)
+    if not task_text.strip() and not has_attachment:
         await ctx.send(
             sender,
             ChatMessage(
@@ -114,16 +116,27 @@ async def handle_chat_message(ctx: Context, sender: str, msg: ChatMessage) -> No
         return
 
     # 2) Execute (blocking pipeline runs in a worker thread).
+    result = None
     try:
-        result = await asyncio.to_thread(run_task_pipeline, task_text, llm_client)
+        result = await asyncio.to_thread(
+            run_task_pipeline, task_text, llm_client,
+            task_kind="precision" if has_attachment else "auto",
+        )
+        for card in result["cards"]:
+            advice = card["routeAdvice"]
+            ctx.logger.info(
+                f"stage={card['stage']} suggested={advice['suggestedTier']} "
+                f"reason={advice['reason']} applied=false"
+            )
         reply_text = format_result_text(result)
-    except Exception as exc:  # never leave the user without a reply
-        ctx.logger.exception("task pipeline failed")
-        reply_text = f"任务执行出错：{type(exc).__name__}: {exc}"
+    except Exception:  # keep input and provider diagnostics out of replies
+        ctx.logger.warning("task pipeline failed")
+        reply_text = "任务执行出错，已停止，未生成复核结论。"
 
     # Refresh telemetry.json for the landing-page badge.
     try:
-        TELEMETRY.write_json(TELEMETRY_JSON_PATH)
+        if result and result["cards"]:
+            TELEMETRY.write_json(TELEMETRY_JSON_PATH)
     except Exception:
         ctx.logger.warning("could not write telemetry file", exc_info=True)
 

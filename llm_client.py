@@ -7,7 +7,7 @@ environment variables only (never hard-code secrets):
 - NEBIUS_API_KEY / NEBIUS_MODEL_ID (legacy alternative): selects the
   Nebius Token Factory endpoint https://api.tokenfactory.nebius.com/v1
 
-If either value is missing, the client runs in an explicit offline
+Unless the caller opts in with allow_live=True and both values exist, the client runs in an explicit offline
 "demo mode": it returns pre-written structured example text that is
 clearly labelled as a demo. Demo output is never presented as a real
 model call -- the mode is carried in the return value and in telemetry.
@@ -24,6 +24,8 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+
+from workflow_policy import CONTEXT_LIMIT
 
 NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -80,19 +82,19 @@ class LLMResult:
     model: str
     latency_ms: int
     tokens_per_sec: float | None
+    failed: bool = False
 
 
 # ---------------------------------------------------------------------------
 # Offline demo responses. These are pre-written structured examples, used
-# ONLY when no Nebius key/model is configured (or a live call fails, in
-# which case the fallback is labelled in the returned text as well).
+# ONLY in demo mode. A failed live request must never seed the next stage.
 # ---------------------------------------------------------------------------
 
 _DEMO_TEMPLATES = {
     "research": (
         "[要点检索 - 离线示例] 围绕「{topic}」先抓三类要点："
         "1) 核心概念与定义；2) 关键规则、公式与适用条件；3) 常见误区与高频考点。"
-        "(demo mode: 配置 LLM_API_KEY 与 LLM_MODEL_ID 后，这里会替换为真实模型生成的要点。)"
+        "(demo mode: 本地模板，未调用模型。)"
     ),
     "outline": (
         "[提纲搭建 - 离线示例] 建议结构："
@@ -105,8 +107,7 @@ _DEMO_TEMPLATES = {
         "本段为离线示例文本，真实模式下由模型基于前序卡片内容生成完整草稿。"
     ),
     "review": (
-        "[自检修订 - 离线示例] 自检清单：结构完整 [OK]；要点覆盖 [OK]；"
-        "事实性表述已标注待核实项 [OK]；未发现编造的出处与数据 [OK]。"
+        "[自检修订 - 离线示例] 待检查结构、要点覆盖、事实性表述与出处。"
         "(demo mode 下自检为规则清单演示，真实模式下由模型逐项复核。)"
     ),
 }
@@ -114,12 +115,15 @@ _DEMO_TEMPLATES = {
 
 @dataclass
 class LLMClient:
-    api_key: str | None = field(default=None)
+    api_key: str | None = field(default=None, repr=False)
     model: str | None = field(default=None)
     base_url: str = NEBIUS_BASE_URL
     timeout_s: float = 15.0
+    allow_live: bool = False
 
     def __post_init__(self) -> None:
+        if self.allow_live is not True:
+            return
         generic = bool(os.environ.get("LLM_API_KEY") or os.environ.get("LLM_MODEL_ID"))
         if self.api_key is None:
             self.api_key = (
@@ -137,10 +141,12 @@ class LLMClient:
 
     @property
     def demo_mode(self) -> bool:
-        return not (self.api_key and self.model)
+        return not (self.allow_live is True and self.api_key and self.model)
 
     @property
     def provider_name(self) -> str:
+        if self.demo_mode:
+            return "offline"
         if "generativelanguage.googleapis.com" in self.base_url:
             return "Gemini"
         if "nebius" in self.base_url:
@@ -149,7 +155,7 @@ class LLMClient:
 
     @property
     def display_model(self) -> str:
-        return self.model if not self.demo_mode else "demo-mode (no LLM key configured)"
+        return self.model if not self.demo_mode else "demo-mode (offline)"
 
     # -- public API ---------------------------------------------------------
     def complete(
@@ -161,18 +167,19 @@ class LLMClient:
         max_tokens: int = 350,
     ) -> LLMResult:
         """Run one pipeline stage. Returns text plus the mode actually used."""
+        if len(context) > CONTEXT_LIMIT:
+            raise ValueError("prior context exceeds budget; use build_context first")
         if self.demo_mode:
             return self._demo_complete(stage, topic)
+        start = time.perf_counter()
         try:
             return self._live_complete(stage, topic, instruction, context, max_tokens)
-        except Exception as exc:  # live call failed -> labelled demo fallback
-            result = self._demo_complete(stage, topic)
-            result.text = (
-                f"(实时调用失败: {type(exc).__name__}; 以下为离线示例, 不代表真实模型输出。)\n"
-                + result.text
-            )
-            result.mode = "demo"
-            return result
+        except Exception:
+            # Do not expose response bodies, credentials or task material in errors.
+            elapsed = int((time.perf_counter() - start) * 1000)
+            self._record("failed", self.display_model, elapsed, 0)
+            return LLMResult("模型调用失败或内容不完整。", "failed",
+                             self.display_model, elapsed, None, failed=True)
 
     # -- internals ----------------------------------------------------------
     def _record(self, mode: str, model: str, latency_ms: int, out_tokens: int) -> float | None:
@@ -193,7 +200,8 @@ class LLMClient:
     def _demo_complete(self, stage: str, topic: str) -> LLMResult:
         start = time.perf_counter()
         template = _DEMO_TEMPLATES.get(stage, _DEMO_TEMPLATES["draft"])
-        text = template.format(topic=topic)
+        label = " ".join(topic.split())
+        text = template.format(topic=label if len(label) <= 60 else label[:60] + "…")
         latency_ms = max(1, int((time.perf_counter() - start) * 1000))
         approx_tokens = max(1, len(text) // 2)
         tps = self._record("demo", self.display_model, latency_ms, approx_tokens)
@@ -213,6 +221,8 @@ class LLMClient:
         context: str,
         max_tokens: int,
     ) -> LLMResult:
+        if self.demo_mode or len(context) > CONTEXT_LIMIT:
+            raise ValueError("live request disabled or context not prepared")
         import requests  # local import so demo mode never needs the dependency
 
         messages = [
@@ -226,8 +236,8 @@ class LLMClient:
             {
                 "role": "user",
                 "content": (
-                    f"任务主题: {topic}\n阶段: {stage}\n要求: {instruction}\n"
-                    f"前序阶段摘要(截断): \n{context[:1200]}"
+                    f"完整任务: {topic}\n阶段: {stage}\n要求: {instruction}\n"
+                    f"前序阶段材料: \n{context}"
                 ),
             },
         ]
@@ -249,7 +259,11 @@ class LLMClient:
         latency_ms = int((time.perf_counter() - start) * 1000)
         resp.raise_for_status()
         data = resp.json()
-        text = data["choices"][0]["message"]["content"].strip()
+        choice = data["choices"][0]
+        text = choice["message"]["content"]
+        if (choice.get("finish_reason") not in (None, "stop")
+                or not isinstance(text, str) or not text.strip()):
+            raise ValueError("incomplete completion")
         usage = data.get("usage") or {}
         out_tokens = int(usage.get("completion_tokens") or max(1, len(text) // 2))
         tps = self._record("live", self.model, latency_ms, out_tokens)
